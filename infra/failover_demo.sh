@@ -35,7 +35,7 @@ FILE_ID=$(echo "$COMPLETE" | python3 -c "import sys,json; print(json.load(sys.st
 echo "   uploaded file_id=$FILE_ID"
 
 echo "== 2. Killing $NODE_TO_KILL =="
-docker stop "$NODE_TO_KILL"
+docker compose stop "$NODE_TO_KILL"
 sleep 6  # let the API's health poll (5s interval) notice
 
 echo "== 3. Downloading the file with $NODE_TO_KILL down =="
@@ -59,7 +59,7 @@ COMPLETE2=$(curl -s -X POST "$BASE_URL/uploads/$UPLOAD_ID2/complete" "${auth_hea
 echo "   new upload while degraded: $COMPLETE2"
 
 echo "== 5. Restarting $NODE_TO_KILL and triggering re-replication =="
-docker start "$NODE_TO_KILL"
+docker compose start "$NODE_TO_KILL"
 sleep 6
 curl -s -X POST "$BASE_URL/admin/re-replicate" "${auth_header[@]}"
 echo

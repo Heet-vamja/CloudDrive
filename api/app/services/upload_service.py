@@ -5,12 +5,14 @@ import math
 import uuid
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.file import File, FileStatus
 from app.models.file_chunk import FileChunk
-from app.models.upload_session import UploadSession
+from app.models.upload_session import UploadSession, UploadSessionChunk
 from app.services import replication
 
 settings = get_settings()
@@ -40,7 +42,6 @@ async def create_session(
         mime_type=mime_type,
         size_bytes=size_bytes,
         total_chunks=total_chunks,
-        committed_chunk_hashes=[None] * total_chunks,
     )
     db.add(session)
     await db.commit()
@@ -55,8 +56,13 @@ async def get_owned_session(db: AsyncSession, upload_id: uuid.UUID, owner_id: uu
     return session
 
 
-def committed_indices(session: UploadSession) -> list[int]:
-    return [i for i, h in enumerate(session.committed_chunk_hashes) if h is not None]
+async def committed_chunks(db: AsyncSession, upload_id: uuid.UUID) -> dict[int, str]:
+    result = await db.execute(
+        select(UploadSessionChunk.chunk_index, UploadSessionChunk.chunk_hash).where(
+            UploadSessionChunk.upload_id == upload_id
+        )
+    )
+    return {index: chunk_hash for index, chunk_hash in result.all()}
 
 
 def _expected_chunk_size(session: UploadSession, chunk_index: int) -> int:
@@ -89,16 +95,24 @@ async def commit_chunk(
 
     await replication.write_chunk(db, server_hash, data)
 
-    committed = list(session.committed_chunk_hashes)
-    committed[chunk_index] = server_hash
-    session.committed_chunk_hashes = committed
+    # atomic upsert keyed by (upload_id, chunk_index): safe under concurrent chunk PUTs,
+    # unlike a read-modify-write on a shared array column
+    stmt = pg_insert(UploadSessionChunk).values(
+        upload_id=session.id, chunk_index=chunk_index, chunk_hash=server_hash
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[UploadSessionChunk.upload_id, UploadSessionChunk.chunk_index],
+        set_={"chunk_hash": stmt.excluded.chunk_hash},
+    )
+    await db.execute(stmt)
     await db.commit()
 
     return server_hash
 
 
 async def complete_upload(db: AsyncSession, session: UploadSession) -> File:
-    missing = [i for i, h in enumerate(session.committed_chunk_hashes) if h is None]
+    committed = await committed_chunks(db, session.id)
+    missing = [i for i in range(session.total_chunks) if i not in committed]
     if missing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -116,11 +130,11 @@ async def complete_upload(db: AsyncSession, session: UploadSession) -> File:
     db.add(file)
     await db.flush()
 
-    for index, chunk_hash in enumerate(session.committed_chunk_hashes):
+    for index in range(session.total_chunks):
         chunk_size = _expected_chunk_size(session, index)
-        db.add(FileChunk(file_id=file.id, chunk_index=index, chunk_hash=chunk_hash, chunk_size=chunk_size))
+        db.add(FileChunk(file_id=file.id, chunk_index=index, chunk_hash=committed[index], chunk_size=chunk_size))
 
-    await db.delete(session)
+    await db.delete(session)  # cascades to upload_session_chunks
     await db.commit()
     await db.refresh(file)
     return file

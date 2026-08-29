@@ -43,10 +43,11 @@ async def upload_status(
     db: AsyncSession = Depends(get_db),
 ):
     session = await upload_service.get_owned_session(db, upload_id, user.id)
+    committed = await upload_service.committed_chunks(db, session.id)
     return UploadStatusResponse(
         upload_id=session.id,
         total_chunks=session.total_chunks,
-        committed_chunk_indices=upload_service.committed_indices(session),
+        committed_chunk_indices=sorted(committed.keys()),
     )
 
 

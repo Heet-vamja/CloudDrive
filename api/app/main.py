@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import admin, auth, downloads, files, folders, share, uploads
+from app.routers import admin, auth, downloads, files, folders, search, share, uploads
 from app.services.replication import registry
 
 HEALTH_POLL_INTERVAL_SECONDS = 5
@@ -44,6 +44,7 @@ app.include_router(files.router)
 app.include_router(downloads.router)
 app.include_router(admin.router)
 app.include_router(share.router)
+app.include_router(search.router)
 
 
 @app.get("/health")

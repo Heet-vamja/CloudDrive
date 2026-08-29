@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-clouddrive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clouddrive}
+      POSTGRES_DB: ${POSTGRES_DB:-clouddrive}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clouddrive}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  storage-node-1:
+    build: ./storage-node
+    environment:
+      NODE_ID: storage-node-1
+    volumes:
+      - storage-node-1-data:/data
+    ports:
+      - "8001:8000"
+
+  storage-node-2:
+    build: ./storage-node
+    environment:
+      NODE_ID: storage-node-2
+    volumes:
+      - storage-node-2-data:/data
+    ports:
+      - "8002:8000"
+
+  storage-node-3:
+    build: ./storage-node
+    environment:
+      NODE_ID: storage-node-3
+    volumes:
+      - storage-node-3-data:/data
+    ports:
+      - "8003:8000"
+
+  api:
+    build: ./api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://clouddrive:clouddrive@postgres:5432/clouddrive}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      storage-node-1:
+        condition: service_started
+      storage-node-2:
+        condition: service_started
+      storage-node-3:
+        condition: service_started
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+      - frontend
+
+volumes:
+  pg-data:
+  storage-node-1-data:
+  storage-node-2-data:
+  storage-node-3-data:

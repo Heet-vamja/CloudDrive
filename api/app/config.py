@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     def storage_node_urls(self) -> list[str]:
         return [n.strip() for n in self.storage_nodes.split(",") if n.strip()]
 
+    @property
+    def storage_node_ids(self) -> list[str]:
+        # netloc (host[:port]) doubles as the node id: in docker-compose that's just the
+        # unique service hostname (e.g. "storage-node-1"); locally, host:port disambiguates
+        # nodes that share a hostname (e.g. several processes on localhost at different ports).
+        from urllib.parse import urlparse
+
+        return [urlparse(url).netloc or url for url in self.storage_node_urls]
+
 
 @lru_cache
 def get_settings() -> Settings:
